@@ -1,146 +1,99 @@
 # EHHOP Liver Clinic: Targeted Work-up Evaluation
 
-This repository contains the analysis code for a retrospective chart review at the East Harlem Health Outreach Partnership (EHHOP) liver clinic. The review evaluates a revised diagnostic workflow for suspected steatotic liver disease (SLD), applied to 30 consecutive clinic patients.
+## What this analysis asks
 
-The workflow aims to send patients with a likely metabolic or alcohol-related cause down a shorter, cheaper path, and to reserve the full rule-out panel for patients with features that suggest another liver disease.
+Most patients referred to the EHHOP liver clinic have fatty liver disease caused by metabolic risk factors (MASLD), alcohol (ALD), or both (MetALD). Even so, many receive the full panel of tests that rules out other liver diseases (autoimmune, Wilson disease, hemochromatosis, and others). That panel is costly for an uninsured population and seldom changes management.
 
-> **No patient-level data are included.** The chart abstraction spreadsheets, the ALP reference-flag file and all per-patient output tables are excluded by `.gitignore`. Only the code, aggregate tables and figures are published.
+We designed a revised workflow that:
+- gives patients with a clear metabolic or alcohol-related picture a diagnosis directly, without the full panel;
+- sends patients with warning signs for another liver disease to the full work-up.
 
-## Contents
+We tested it retrospectively on **30 consecutive clinic patients** (11/2022–5/2025). We ran each patient's chart data through the workflow and compared the result with the diagnosis a hepatologist assigned on chart review.
 
-| File | Purpose |
-|---|---|
-| `flowchart_v2.py` | Encodes the revised workflow and runs it on every patient for the primary analysis and the sensitivity scenarios. Writes the scenario summary, confusion matrices and per-patient paths. |
-| `workup_v2.py` | Runs the patients routed to the full work-up through the full work-up diagram (non-SLD panels, then Fibroscan staging). |
-| `plot_flowchart_outcomes.py` | Pie-of-pie chart: workflow outcomes, with the full work-up wedge broken out by reviewer diagnosis. |
-| `plot_flowchart_sankey.py` | Three-layer Sankey plot: workflow outcome → diagnosis after full work-up → physician review. |
-| `outputs/tables/flowchart_v2_scenario_summary.csv` | Outcome counts, agreement with the reviewer and rule-out costs for each scenario. |
-| `outputs/tables/flowchart_v2_confusion_{A-E}.csv` | Workflow outcome × reviewer diagnosis cross-tabulations. |
-| `outputs/figures/` | Rendered figures. |
+The main question was: **when the workflow calls a patient MASLD, is it right, and how many MASLD patients does it catch?** Distinguishing MetALD from ALD was a secondary concern, because the clinical action is similar (alcohol cessation plus lifestyle change).
 
-### Required input files (not in repository)
+## How each step of the workflow was applied to the charts
 
-| Expected path | Contents |
-|---|---|
-| `EHHOP_CHARTS_liver_update.xlsx` (sheet `Cleaned limited variables`) | Main analysis variables, reviewer diagnosis and a `Test costs` sheet |
-| `EHHOP_CHARTS_liver(Limited variables).csv` | Study IDs (`Liver_xxx`) and the `Non-steatotic ulstrasound findings` column |
-| `alk_phos.xlsx` | `Elevated alk phos by lab corp age/sex standard` flag for each ALP value |
+Patients move through the questions in order and stop at the first one that sends them somewhere.
 
-The rows of the xlsx and the CSV are aligned by date of birth. The script asserts that both files list patients in the same order. The ALP flag is joined on the ALP value, and the script asserts that the two value sets match exactly.
-
-## Running
-
-```bash
-python -m venv masld_env && masld_env/bin/pip install -r requirements.txt
-masld_env/bin/python flowchart_v2.py          # primary analysis + scenarios
-masld_env/bin/python workup_v2.py             # full work-up simulation
-masld_env/bin/python plot_flowchart_outcomes.py
-masld_env/bin/python plot_flowchart_sankey.py
-```
-
-All thresholds are set in `FLOW_PARAMS` at the top of `flowchart_v2.py`. Sensitivity scenarios override these settings through the `SCENARIOS` dictionary.
-
-## Reference standard
-
-The reference standard is the diagnosis assigned on chart review by a hepatologist (column `Dr Gupta Review`): **MASLD**, **MASLD/MetALD** (the reviewer's combined label) or **ALD**.
-
-The primary metrics focus on MASLD:
-- **MASLD PPV:** the share of workflow-labelled MASLD patients whom the reviewer also called MASLD.
-- **MASLD sensitivity:** the share of reviewer-labelled MASLD patients whom the workflow labelled MASLD.
-
-Confidence intervals are Wilson score intervals.
-
-For overall agreement, a workflow label of MASLD or MetALD counts as concordant with a reviewer label of "MASLD/MetALD".
-
-## How each box of the revised workflow is encoded
-
-Every box (node) returns **Yes**, **No** or **missing**. A patient whose path reaches a missing value stops at that box with the outcome `Unresolved: <box>`, unless a parameter specifies a default.
-
-| # | Box | Encoding in practice | Yes → |
+| Step | Question | How it was judged from the chart | If met |
 |---|---|---|---|
-| 1 | **Asymptomatic LFT elevation < 5× ULN** | ALT, AST and ALP are checked against 5× their upper limit of normal (ULN); see [5× ULN](#5-upper-limit-of-normal). Any value strictly above 5× ULN sends the patient to the full work-up. Patients with normal LFTs continue down the workflow (`REQUIRE_ELEVATION=False`). | continue |
-| 2 | **Suspicion of cholestatic disease** | ALP is flagged high by the LabCorp age/sex-specific reference range (`alk_phos.xlsx`). A missing ALP counts as no signal. | Full work-up |
-| 3 | **HBV/HCV infection** | `HbsAg` = 1 or `HCV antibody` = 1. If both tests are missing, the patient is Unresolved. | Viral hepatitis management |
-| 4 | **Family history of non-steatotic liver disease** | Not abstracted, so it is set to No for everyone (`FAMILY_HX_MISSING_AS=False`). | Full work-up |
-| 5 | **Non-steatotic abnormal ultrasound findings** | CSV column `Non-steatotic ulstrasound findings` = 1. A blank means no finding was documented, which counts as No. | Full work-up |
-| 6 | **Elastography shows steatosis** | Fibroscan CAP ≥ 275 dB/m **or** a charted steatosis grade of S1–S3. A No at this box sends the patient to the full work-up; if both values are missing, the patient is Unresolved. | continue |
-| 7 | **≥ 1 cardiometabolic risk factor** (2023 multisociety Delphi criteria) | At least one of: BMI ≥ 25; A1c ≥ 5.7%, a T2DM diagnosis or T2DM medication; BP ≥ 130/85 or a hypertension diagnosis; TG ≥ 150 mg/dL or lipid medication; HDL ≤ 40 mg/dL (men) or ≤ 50 mg/dL (women), or lipid medication. | Alcohol box |
-| 8a | **Significant alcohol use** (cardiometabolic Yes branch) | Alcohol proxy (see [Alcohol / PEth](#alcohol-and-peth)). Yes → **MetALD**; No → **MASLD**. | |
-| 8b | **Heavy alcohol use** (cardiometabolic No branch) | Same proxy. Yes → **ALD**; No → full work-up. Every patient in this cohort met ≥ 1 cardiometabolic criterion, so no patient reached this box. | |
+| 1 | Are liver enzymes more than 5× the upper limit of normal? | ALT or AST above 125 U/L (women) or 165 U/L (men), or ALP above 630 U/L. See below. | Full work-up |
+| 2 | Is there suspicion of cholestatic liver disease? | ALP above LabCorp's age- and sex-specific reference range. | Full work-up |
+| 3 | Does HBV/HCV testing show infection? | Positive HBsAg or HCV antibody. | Viral hepatitis care |
+| 4 | Is there a family history of non-fatty liver disease? | Not recorded in the charts, so assumed absent for everyone. | Full work-up |
+| 5 | Does ultrasound show non-fatty abnormalities? | Chart reviewer's note of non-steatotic ultrasound findings. | Full work-up |
+| 6 | Does elastography show fat? | Fibroscan CAP ≥ 275 dB/m or a recorded steatosis grade of S1–S3. **If not**, the patient goes to the full work-up. | Continue |
+| 7 | Is there at least one cardiometabolic risk factor? | Any one of the 2023 MASLD criteria:<ul><li>BMI ≥ 25</li><li>A1c ≥ 5.7%, diabetes, or a diabetes medication</li><li>BP ≥ 130/85 or hypertension</li><li>Triglycerides ≥ 150 mg/dL or a lipid medication</li><li>HDL ≤ 40 mg/dL (men) or ≤ 50 mg/dL (women)</li></ul> | Step 8 |
+| 8 | Is there significant alcohol use? | Positive PEth or a documented alcohol use disorder. See below. | Yes → **MetALD**<br>No → **MASLD** |
 
-Each patient's path is recorded as a string, for example `LFT<=5xULN=Y → Cholestatic=N → HBV/HCV=N → FamHx=N → US non-SLD=N → Elasto SLD=Y → CardioMet=Y → Alcohol=N`.
+In the flowchart, a patient with **no** cardiometabolic risk factor and heavy drinking is labelled ALD. Every patient in this cohort had at least one risk factor, so none reached that branch.
 
-### 5× upper limit of normal
+If a patient was missing the information needed to answer a step, they were recorded as **unresolved** at that step rather than guessed.
 
-| Test | ULN (women) | ULN (men) | Full work-up if, women | Full work-up if, men |
-|---|---|---|---|---|
-| ALT | 25 U/L | 33 U/L | > 125 U/L | > 165 U/L |
-| AST | 25 U/L | 33 U/L | > 125 U/L | > 165 U/L |
-| ALP | 126 U/L | 126 U/L | > 630 U/L | > 630 U/L |
+### What "5× the upper limit of normal" means here
 
-- The ALT limits of 25/33 U/L are the sex-specific values from the ACG guideline. The same limits are applied to AST.
-- The ALP limit is the upper end of the abstraction sheet's reference range (38–126 U/L).
-- The comparison is strict (`>`).
-- ALP enters the workflow mainly through box 2. No patient in this cohort came close to 5× its ULN.
+| Test | Upper limit of normal | 5× threshold |
+|---|---|---|
+| ALT and AST | 25 U/L in women, 33 U/L in men | above 125 U/L (women), above 165 U/L (men) |
+| ALP | 126 U/L | above 630 U/L |
 
-### Alcohol and PEth
+- The ALT limits are the sex-specific values recommended by the American College of Gastroenterology. We applied the same limits to AST.
+- The ALP limit is the upper end of the lab's standard reference range.
+- In practice, no patient approached 5× on AST or ALP. The two patients sent to the full work-up at step 1 exceeded the threshold on ALT alone.
 
-- **PEth is binary in this dataset, not ng/mL.** The `PETH` column is coded 1 = positive and 0 = negative. No concentrations were abstracted. Where the column is blank, the script reads the free-text "Other Tests" field for "PEth … positive/negative". If the two sources disagree, the column is used.
-- **AUD** is a binary chart flag for a documented alcohol use disorder.
-- **No intake in g/day was recorded.** As a result, the g/day thresholds in the flowchart (20–50 g/day for women and 30–60 g/day for men for MetALD; above that for ALD) cannot be applied directly.
-- **The primary analysis uses a proxy:** significant alcohol use = PEth positive **or** AUD = 1 (`ALCOHOL_EVIDENCE="peth_or_aud"`).
-- Because this proxy has no measure of quantity, it cannot separate MetALD from ALD by intake.
+### How alcohol use was judged (PEth)
 
-## Sensitivity scenarios (`flowchart_v2.py`)
+- **PEth was recorded only as positive or negative**, not as a concentration in ng/mL.
+- **Grams of alcohol per day were not recorded.**
+- As a result, the flowchart's intake thresholds (20–50 g/day for women and 30–60 g/day for men for MetALD; more for ALD) could not be applied directly.
+- Instead, **significant alcohol use** meant a **positive PEth or a documented alcohol use disorder**. Where the PEth field was blank, the result was taken from the clinical note.
+- Because this measure says nothing about how much a patient drinks, it cannot separate MetALD from ALD. This is one reason the analysis focuses on MASLD.
 
-| Scenario | Change from primary |
+## What happens in the full work-up
+
+For patients the workflow sends to the full work-up, we then applied the clinic's full work-up diagram using the results already in the chart. The diagram screens for each condition in the table below.
+
+| Condition | Tests |
 |---|---|
-| A. Primary | Cholestatic = LabCorp age/sex ALP flag |
-| B | Cholestatic = ALP > ULN and R-factor < 2, where R = (ALT/ULN) ÷ (ALP/ULN) |
-| C | Cholestatic = ALP > 2× ULN with ALT < 2× ULN |
-| D | CAP cut-off 248 dB/m |
-| E | Alcohol proxy = PEth only (AUD ignored) |
-
-### Costs
-
-Rule-out spend is the sum, for each patient, of the costs of the non-SLD tests actually ordered (AMA, ANA, ASMA, IgG, ceruloplasmin, iron studies, ferritin and A1AT), priced from the `Test costs` sheet. "Avoidable" spend is the spend on patients to whom the workflow assigns MASLD, MetALD or ALD directly. Patients who are Unresolved or sent to the full work-up are not counted.
-
-## Full work-up simulation (`workup_v2.py`)
-
-This step applies only to the patients whom scenario A routes to the full work-up. It works from the abnormal (1) / normal (0) flags in the abstraction sheet.
-
-| Panel | Tests |
-|---|---|
-| HCV | HCV antibody (reflex RNA) |
-| HBV | HBsAg |
-| Autoimmune hepatitis | ANA, IgG, ASMA |
-| PBC | AMA |
+| Hepatitis C | HCV antibody, with reflex RNA |
+| Hepatitis B | HBsAg |
+| Autoimmune hepatitis | ANA, IgG, smooth muscle antibody |
+| Primary biliary cholangitis | Mitochondrial (AMA) antibody |
 | Hemochromatosis | Transferrin saturation, ferritin |
 | Wilson disease | Ceruloplasmin |
-| A1AT deficiency | A1AT |
-| ALD | PEth positive (AUD not used, `ALCOHOL_FROM_AUD=False`) |
+| Alpha-1 antitrypsin deficiency | A1AT level |
+| Alcohol-related liver disease | PEth |
 
-Rules:
-- A panel is **positive** if any of its tests is flagged abnormal.
-- A panel is **not ruled out** if a component was never tested and none of its tests are abnormal.
-- Otherwise the panel is **negative**.
+- If all screens are negative, the patient is diagnosed with MASLD.
+- Each patient was then staged for cirrhosis by Fibroscan: liver stiffness ≥ 15 kPa (Baveno VII), or the charted cirrhosis status if no Fibroscan was done.
 
-Each patient receives one outcome, taken from the first rule that applies:
+**Caution:** the chart abstraction recorded each test only as "abnormal" or "normal", without direction. A low ferritin, for example, looks the same as a high one. Abnormal screens therefore need checking against the actual values.
 
-| Order | Condition | Outcome |
-|---|---|---|
-| 1 | Any non-SLD panel is positive | Positive non-SLD screen |
-| 2 | Otherwise, PEth is positive | ALD |
-| 3 | Otherwise, any panel is not ruled out | MASLD (incomplete rule-out) |
-| 4 | All panels negative | MASLD |
+## Results in brief
 
-**Cirrhosis staging:** Fibroscan liver stiffness ≥ 15 kPa (Baveno VII). If there was no Fibroscan, the charted cirrhosis Y/N is used.
+**Where the 30 patients went:**
 
-**Limitation:** the abnormal flags in the abstraction sheet do not record direction. A *low* ferritin, for example, is flagged the same as a high one. Positive screens should therefore be confirmed against raw values before they are interpreted.
+| Workflow outcome | Patients |
+|---|---|
+| MASLD | 12 |
+| MetALD | 7 |
+| Full work-up | 10 |
+| Unresolved (no hepatitis B/C result on file) | 1 |
 
-## Cohort and limitations
+**How the workflow compared with the hepatologist:**
+- **When the workflow said MASLD, it was right every time.** The hepatologist agreed in all 12 cases (95% CI 76–100%).
+- **The workflow caught 12 of the 19 patients the hepatologist called MASLD (63%; 95% CI 41–81%).** Most of the rest were sent to the full work-up, mainly because of a mildly elevated age/sex-adjusted ALP.
+- **Of the 10 patients sent to the full work-up**, 2 went because of markedly elevated ALT and 8 because of an elevated ALP.
+- **Testing costs:** about $9,500 of the $15,400 (62%) spent on rule-out testing in this cohort went to patients the workflow would have diagnosed directly.
 
-- The cohort is the 30 consecutive patients seen in the liver clinic between 11/2022 and 5/2025. All 30 had SLD on review.
-- Because no patient had a non-SLD liver disease, the analysis cannot estimate how well the workflow detects one (spectrum limitation).
-- The reviewer had access to the same chart data used by the workflow, which may inflate agreement (incorporation bias).
-- Family history was not abstracted, and alcohol intake is available only as the binary proxies described above.
+## Important limitations
+
+- **Every patient in this cohort turned out to have fatty liver disease.** The analysis therefore shows how safely the workflow labels fatty liver, but not how well it would catch a different liver disease.
+- The hepatologist reviewed the same chart information the workflow used, which may make the two agree more often than they otherwise would.
+- Family history and quantitative alcohol intake were not recorded.
+- This is a small, single-site cohort from a free clinic.
+
+## About this repository
+
+This repository contains the analysis code and summary-level tables and figures only. **No patient-level data are shared.**
