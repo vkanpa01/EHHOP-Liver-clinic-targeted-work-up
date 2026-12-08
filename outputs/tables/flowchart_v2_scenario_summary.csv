@@ -1,0 +1,6 @@
+scenario,MASLD,MetALD,ALD,Complete rule-out workup,Viral hepatitis management,Unresolved,concordant_n,concordant_pct,ruleout_cost_actual,ruleout_cost_avoidable
+A. Primary (cholestatic = LabCorp age/sex ALP flag),12,7,0,10,0,1,16,53.3,15429.91,9509.52
+B. Previous: ALP ratio (R-factor) cholestatic,14,7,0,8,0,1,18,60.0,15429.91,10823.17
+C. ALP >2x ULN cholestatic,16,8,0,5,0,1,21,70.0,15429.91,12437.68
+D. A + CAP cut-off 248 dB/m,12,7,0,10,0,1,16,53.3,15429.91,9509.52
+E. A + alcohol = PEth only,10,6,0,10,0,4,13,43.3,15429.91,8053.05

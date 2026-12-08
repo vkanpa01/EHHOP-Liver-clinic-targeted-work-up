@@ -1,0 +1,19 @@
+# ── Patient-level data: NEVER commit ──────────────────────────────────────
+EHHOP_CHARTS_liver*
+*.xlsx
+*.xls
+*.csv
+!outputs/tables/flowchart_v2_scenario_summary.csv
+!outputs/tables/flowchart_v2_confusion_*.csv
+# per-patient outputs (study IDs + lab values)
+outputs/tables/flowchart_v2_patient_paths.csv
+outputs/tables/workup_v2_results.csv
+
+# Manuscript draft
+*.docx
+
+# Environment / OS
+masld_env/
+__pycache__/
+*.pyc
+.DS_Store
